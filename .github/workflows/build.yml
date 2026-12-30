@@ -1,0 +1,72 @@
+name: build
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    env:
+      MESA_SRC: /Users/runner/nx-deps/mesa-26.2.5
+      MESA_BUILD: /Users/runner/nx-deps/mesa-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: mesa
+        with: {path: /Users/runner/nx-deps, key: "mesa-26.2.5-x64-v1-${{ hashFiles('native/metal/build-mesa-macos.sh') }}"}
+      - name: the test program compiles
+        run: xcrun clang -arch x86_64 -fobjc-arc -O2 -mmacosx-version-min=26.0 -o /tmp/uji0 tests/xelp/uji.m -framework Foundation -framework Metal -framework IOKit
+      - name: tools
+        run: |
+          sw_vers; xcodebuild -version; python3 --version
+          python3 -m pip install --break-system-packages -q 'meson>=1.4' mako packaging pyyaml ninja || pip3 install -q 'meson>=1.4' mako packaging pyyaml ninja
+          brew list bison >/dev/null 2>&1 || brew install -q bison; echo "$(brew --prefix bison)/bin" >> $GITHUB_PATH
+      - name: Mesa libraries
+        if: steps.mesa.outputs.cache-hit != 'true'
+        run: |
+          set -e; mkdir -p ~/nx-deps; git clone -q --depth 1 --branch mesa-26.2.5 https://github.com/chaotic-cx/mesa-mirror $MESA_SRC
+          test "$(git -C $MESA_SRC rev-parse HEAD)" = ddaf85e353442d9d7f192fdcf1823e652e3f2ee3
+          bash native/metal/build-mesa-macos.sh 2>&1 | tail -15; rm -rf $MESA_SRC/.git
+      - name: driver
+        run: |
+          set -e
+          NX_GEN=120 NX_OUT=/tmp/real bash native/metal/build.sh
+          NX_GEN=120 NX_BACKEND=null NX_OUT=/tmp/null bash native/metal/build.sh
+          file /tmp/real/metal/NXMTLDriver; ls -la /tmp/real/metal/NXMTLDriver; otool -L /tmp/real/metal/NXMTLDriver
+      - name: shaders
+        run: |
+          set +e; xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain; xcrun metal --version; }
+          mkdir -p out; xcrun metal -std=metal3.2 -O2 -o out/suite.metallib tests/xelp/suite.metal; ls -la out
+      - name: the test program against this Mac's own GPU
+        run: |
+          set -e; mkdir -p /tmp/t; xcrun clang -arch x86_64 -fobjc-arc -O2 -mmacosx-version-min=26.0 -o /tmp/t/uji tests/xelp/uji.m -framework Foundation -framework Metal -framework IOKit
+          NX_TEST_SELF=1 /tmp/t/uji out/suite.metallib /tmp/t/self.txt full || true
+      - name: the whole driver without a GPU
+        run: |
+          set +e; cd /tmp/t; rm -f dump.txt
+          NX_NULL_DUMP=/tmp/t/dump.txt NX_LOG=info NX_NO_SHADER_CACHE=1 NX_TEST_SERVICE=IOAccelerator NX_TEST_PLUGIN=/tmp/null/metal/NXMTLDriver ./uji $GITHUB_WORKSPACE/out/suite.metallib /tmp/t/null.txt quick 2>&1 | grep -v "submit:\|  bo\[" | tail -60; echo "rc ${PIPESTATUS[0]}"
+          ls -la dump.txt; xz -9 -k dump.txt; ls -la dump.txt.xz; cp dump.txt.xz $GITHUB_WORKSPACE/out/
+          for f in ~/Library/Logs/DiagnosticReports/uji*; do [ -f "$f" ] && head -c 6000 "$f"; done; true
+      - name: package for the laptop
+        run: |
+          set -e; P=/tmp/p/AccelXE-uji; mkdir -p $P /tmp/pn; cp /tmp/real/metal/NXMTLDriver /tmp/t/uji out/suite.metallib tests/xelp/paket/uji-accelxe.sh LICENSE $P/
+          codesign -f -s - $P/uji; codesign --verify --strict $P/uji; codesign --verify --strict $P/NXMTLDriver
+          (cd $P; find . -type f ! -name SHA256SUMS | sort | tr '\n' '\0' | xargs -0 shasum -a 256 > SHA256SUMS; cat SHA256SUMS)
+          (cd /tmp/p; ditto -c -k --norsrc --keepParent AccelXE-uji AccelXE-uji.zip; ls -la AccelXE-uji.zip); cp /tmp/p/AccelXE-uji.zip out/
+          echo "== the package as downloaded, with the driver that has no GPU"
+          ditto -x -k /tmp/p/AccelXE-uji.zip /tmp/pn; cd /tmp/pn/AccelXE-uji; bash uji-accelxe.sh && echo ran || echo "stopped (no XeGfx here)"; bash uji-accelxe.sh salah || true
+          cp /tmp/null/metal/NXMTLDriver .; bash uji-accelxe.sh quick && echo ran || echo "stopped (changed file)"
+          shasum -a 256 $(ls | grep -v SHA256SUMS) > SHA256SUMS; NX_TEST_SERVICE=IOAccelerator bash uji-accelxe.sh quick | tail -5; tail -25 ~/Downloads/accelxe-quick.txt | cut -c1-200; pgrep uji || echo "nothing left running"
+      - name: Apple's own shaders for this chip
+        run: |
+          set +e
+          bash tests/xelp/build-cover.sh /tmp/t/nx_cover
+          find /System/Library /usr/lib /Library -name "*.metallib" 2>/dev/null > /tmp/t/libs.txt; wc -l < /tmp/t/libs.txt
+          for g in QuartzCore CoreImage RenderBox SkyLight MetalPerformanceShaders.framework WebKit WebCore CoreUI VectorKit SceneKit; do
+            L=$(grep "/$g" /tmp/t/libs.txt | tr '\n' ' '); [ -n "$L" ] || continue; echo "=== $g"; NX_NO_SHADER_CACHE=1 perl -e 'alarm 900; exec @ARGV' /tmp/t/nx_cover $L 2>/dev/null | tail -22 | cut -c1-200
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: AccelXE, path: out/, if-no-files-found: ignore}

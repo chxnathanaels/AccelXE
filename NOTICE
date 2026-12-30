@@ -1,0 +1,13 @@
+AccelXE
+
+A port of NativeXe (https://github.com/kc0ver/NativeXe) to Intel Xe-LP graphics.
+NativeXe is built on XeGfx, Copyright (c) 2026, watchthelight, and its native/, backend/ and tests/
+folders are under the BSD 2-Clause license in LICENSE. The changes made here are under the same license.
+
+  native/air-to-nir/               BSD-2-Clause-Patent, from UniXNU/NativeMetal; file headers kept
+  native/ (the rest), tests/       BSD-2-Clause
+  backend/                         BSD-2-Clause
+  backend/xnu-i915/include/uapi/   Linux DRM interface headers, MIT-style, notices in the files
+
+Mesa 26.2.5 (MIT, licenses/Mesa-license.rst) is linked in at build time and is not part of this
+repository. Nothing from Apple is included.
