@@ -12,7 +12,11 @@ AccelXE is a port of [NativeXe](https://github.com/kc0ver/NativeXe), which was w
 
 ## Status
 
-**Early. It has not yet run on a real GPU.** It is loaded into one test program, not into the system.
+**Early.** It is loaded into one test program, not into the system.
+
+First run on the T14 (30 December 2026): compute shaders and a first triangle came out right, about as fast
+as XeGfx. Two things failed and are fixed since, not yet run again there: a vertex layout change sent for one
+stage only, which hung the GPU, and atomics, which went to the wrong buffer.
 
 | Checked on a build machine | How |
 |---|---|
@@ -35,8 +39,8 @@ Core Image is mostly stitched at run time, so its static library says little (76
 
 | Not known yet | |
 |---|---|
-| Correct pixels and numbers on the GPU | needs the laptop |
-| Speed next to XeGfx | needs the laptop |
+| Textured drawing, atomics, depth, two targets | needs the next run on the laptop |
+| Speed under real load | needs the laptop |
 | Sleep and wake | needs the laptop |
 
 ## What the port changes
